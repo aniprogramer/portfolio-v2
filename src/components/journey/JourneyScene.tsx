@@ -3,18 +3,17 @@
 
 import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
-import { Environment, Lightformer, MeshDistortMaterial, PerformanceMonitor, RoundedBox, useTexture } from "@react-three/drei";
+import { Environment, Lightformer, MeshDistortMaterial, PerformanceMonitor, useTexture } from "@react-three/drei";
 import * as THREE from "three";
-import { getProjects, portfolioData, type Project } from "@/data/portfolio";
+import { portfolioData } from "@/data/portfolio";
 import { journey } from "./progress";
-import { STACK_ASPECT, PORTAL, PORTRAIT, STACK, buildKeys, projectPos, type V3 } from "./keys";
+import { STACK_ASPECT, PORTAL, PORTRAIT, STACK, buildKeys, type V3 } from "./keys";
 
 const GOLD = "#f9e8a2";
 const FROST = "#94b4c1";
 const SKY = "#b4e1eb";
 const BG = "#05060a";
 const SERIF = '"Instrument Serif", serif';
-const MONO = "ui-monospace, SFMono-Regular, Menlo, monospace";
 
 function mulberry32(seed: number) {
   let a = seed;
@@ -34,34 +33,19 @@ function toTexture(canvas: HTMLCanvasElement) {
   return tex;
 }
 
-function wrap(ctx: CanvasRenderingContext2D, text: string, maxW: number) {
-  const words = text.split(" ");
-  const lines: string[] = [];
-  let line = "";
-  for (const w of words) {
-    const test = line ? `${line} ${w}` : w;
-    if (ctx.measureText(test).width > maxW && line) {
-      lines.push(line);
-      line = w;
-    } else line = test;
-  }
-  if (line) lines.push(line);
-  return lines;
-}
-
 /* ---------------------------------------------------------------- camera rig */
 
 function Rig() {
   const size = useThree((st) => st.size);
   const stacked = size.width / size.height < STACK_ASPECT;
   const { keys, pos, look } = useMemo(() => {
-    const k = buildKeys(stacked);
+    const k = buildKeys(stacked, size.width / size.height);
     return {
       keys: k,
       pos: new THREE.CatmullRomCurve3(k.map((x) => new THREE.Vector3(...x.pos)), false, "centripetal"),
       look: new THREE.CatmullRomCurve3(k.map((x) => new THREE.Vector3(...x.look)), false, "centripetal"),
     };
-  }, [stacked]);
+  }, [stacked, size.width, size.height]);
   const v = useMemo(() => new THREE.Vector3(), []);
   const l = useMemo(() => new THREE.Vector3(), []);
   const sway = useRef({ x: 0, y: 0 });
@@ -272,7 +256,7 @@ function Constellation() {
       cat.skills.map((s) => ({ name: s.name, color: ci === cats.length - 1 ? GOLD : ci % 2 ? SKY : "#eceef4" })),
     );
     const n = words.length;
-    const R = 5;
+    const R = 4.2;
     const golden = Math.PI * (3 - Math.sqrt(5));
     const pts = words.map((_, i) => {
       const y = 1 - (i / (n - 1)) * 2;
@@ -283,7 +267,7 @@ function Constellation() {
     const seg: number[] = [];
     for (let i = 0; i < n; i++)
       for (let j = i + 1; j < n; j++)
-        if (pts[i].distanceTo(pts[j]) < 2.7) seg.push(...pts[i].toArray(), ...pts[j].toArray());
+        if (pts[i].distanceTo(pts[j]) < 2.3) seg.push(...pts[i].toArray(), ...pts[j].toArray());
     const lineGeo = new THREE.BufferGeometry();
     lineGeo.setAttribute("position", new THREE.Float32BufferAttribute(seg, 3));
     return {
@@ -298,8 +282,42 @@ function Constellation() {
     },
     [items, lines],
   );
+  const alpha = useRef<number[]>([]);
+  const mats = useRef<{ sprite: THREE.SpriteMaterial; dot: THREE.MeshBasicMaterial }[]>([]);
+  const tmp = useMemo(() => new THREE.Vector3(), []);
+  const center = useMemo(() => new THREE.Vector3(), []);
   useFrame((s, dt) => {
     group.current.rotation.y += dt * 0.07;
+    // Words never sit under the chapter text: fade any word whose screen position falls inside it,
+    // and let the far side of the sphere recede so the near side stays readable.
+    // Union of the block's children: the block itself stretches to full height on portrait screens.
+    let text: { left: number; right: number; top: number; bottom: number } | undefined;
+    for (const c of document.querySelector("[data-toolkit-text]")?.children ?? []) {
+      const r = c.getBoundingClientRect();
+      if (!r.height) continue;
+      text = text
+        ? { left: Math.min(text.left, r.left), right: Math.max(text.right, r.right), top: Math.min(text.top, r.top), bottom: Math.max(text.bottom, r.bottom) }
+        : r;
+    }
+    const { width, height } = s.size;
+    const cam = s.camera as THREE.PerspectiveCamera;
+    group.current.updateWorldMatrix(true, false);
+    const cd = cam.position.distanceTo(group.current.getWorldPosition(center));
+    const unitPx = height / (2 * Math.tan(THREE.MathUtils.degToRad(cam.fov) / 2));
+    const R = 4.2 * outer.current.scale.x;
+    items.forEach((it, i) => {
+      tmp.copy(it.pos).applyMatrix4(group.current.matrixWorld);
+      const d = tmp.distanceTo(cam.position);
+      tmp.project(cam);
+      const x = ((tmp.x + 1) / 2) * width;
+      const y = ((1 - tmp.y) / 2) * height;
+      const half = (0.25 * it.aspect * unitPx) / d;
+      let target = 1 - 0.7 * THREE.MathUtils.clamp((d - (cd - R)) / (2 * R), 0, 1);
+      if (text && x + half > text.left - 24 && x - half < text.right + 24 && y > text.top - 40 && y < text.bottom + 40) target = 0.04;
+      const a = (alpha.current[i] = THREE.MathUtils.damp(alpha.current[i] ?? target, target, 8, dt));
+      const m = mats.current[i];
+      if (m) m.sprite.opacity = m.dot.opacity = a;
+    });
   });
   useStackScale(outer, 0.6);
   return (
@@ -308,125 +326,18 @@ function Constellation() {
       <lineSegments geometry={lines}>
         <lineBasicMaterial color={FROST} transparent opacity={0.18} />
       </lineSegments>
-      {items.map((it) => (
+      {items.map((it, i) => (
         <group key={it.name} position={it.pos}>
           <sprite scale={[0.5 * it.aspect, 0.5, 1]} position={[0, 0.32, 0]}>
-            <spriteMaterial map={it.tex} transparent depthWrite={false} />
+            <spriteMaterial ref={(m) => { (mats.current[i] ??= {} as never).sprite = m!; }} map={it.tex} transparent depthWrite={false} />
           </sprite>
           <mesh>
             <sphereGeometry args={[0.045, 10, 10]} />
-            <meshBasicMaterial color={it.color} toneMapped={false} />
+            <meshBasicMaterial ref={(m) => { (mats.current[i] ??= {} as never).dot = m!; }} color={it.color} toneMapped={false} transparent />
           </mesh>
         </group>
       ))}
     </group>
-    </group>
-  );
-}
-
-/* ---------------------------------------------------------------- chapter IV: project monoliths */
-
-function cardTexture(pr: Project) {
-  const W = 1024;
-  const H = 1408;
-  const c = document.createElement("canvas");
-  c.width = W;
-  c.height = H;
-  const ctx = c.getContext("2d")!;
-  ctx.strokeStyle = "rgba(255,255,255,0.16)";
-  ctx.lineWidth = 3;
-  ctx.beginPath();
-  ctx.roundRect(8, 8, W - 16, H - 16, 44);
-  ctx.stroke();
-
-  ctx.font = `500 30px ${MONO}`;
-  ctx.letterSpacing = "6px";
-  ctx.fillStyle = "#8d94a6";
-  ctx.fillText(pr.number, 70, 110);
-  ctx.textAlign = "right";
-  ctx.fillStyle = GOLD;
-  ctx.fillText(pr.category, W - 70, 110);
-  ctx.textAlign = "left";
-  ctx.letterSpacing = "0px";
-
-  ctx.font = `400 132px ${SERIF}`;
-  ctx.fillStyle = "#eceef4";
-  wrap(ctx, pr.title, W - 140)
-    .slice(0, 3)
-    .forEach((ln, i) => ctx.fillText(ln, 66, 290 + i * 124));
-
-  if (!pr.media?.hero) {
-    const cx = W / 2;
-    const cy = 920;
-    ctx.strokeStyle = "rgba(255,255,255,0.12)";
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.arc(cx, cy, 220, 0, Math.PI * 2);
-    ctx.stroke();
-    ctx.strokeStyle = "rgba(249,232,162,0.45)";
-    ctx.beginPath();
-    ctx.arc(cx, cy, 140, 0, Math.PI * 2);
-    ctx.stroke();
-    ctx.fillStyle = GOLD;
-    ctx.beginPath();
-    ctx.arc(cx + 140, cy, 9, 0, Math.PI * 2);
-    ctx.fill();
-  }
-
-  ctx.font = `500 24px ${MONO}`;
-  ctx.letterSpacing = "4px";
-  let x = 66;
-  let y = H - 150;
-  for (const s of pr.specs) {
-    const w = ctx.measureText(s).width + 44;
-    if (x + w > W - 66) {
-      x = 66;
-      y += 64;
-    }
-    ctx.strokeStyle = "rgba(255,255,255,0.2)";
-    ctx.beginPath();
-    ctx.roundRect(x, y - 34, w, 50, 25);
-    ctx.stroke();
-    ctx.fillStyle = "#b9bfcc";
-    ctx.fillText(s, x + 22, y);
-    x += w + 14;
-  }
-  return toTexture(c);
-}
-
-function Screenshot({ src }: { src: string }) {
-  const tex = useTexture(src);
-  useMemo(() => {
-    tex.colorSpace = THREE.SRGBColorSpace;
-  }, [tex]);
-  return (
-    <mesh position={[0, -0.62, 0.142]}>
-      <planeGeometry args={[2.6, 1.77]} />
-      <meshBasicMaterial map={tex} toneMapped={false} />
-    </mesh>
-  );
-}
-
-function Monolith({ project, index }: { project: Project; index: number }) {
-  const ref = useRef<THREE.Group>(null!);
-  const tex = useMemo(() => cardTexture(project), [project]);
-  useEffect(() => () => tex.dispose(), [tex]);
-  const [x, y, z] = projectPos(index);
-  const rotY = Math.atan2(-x * 0.9, 7.2);
-  useFrame((s) => {
-    ref.current.position.y = y + Math.sin(s.clock.elapsedTime * 0.8 + index) * 0.08;
-  });
-  return (
-    <group ref={ref} position={[x, y, z]} rotation={[0, rotY, 0]}>
-      {/* soft gold halo behind the slab */}
-      <RoundedBox args={[3.2, 4.4, 0.26]} radius={0.12} smoothness={4}>
-        <meshPhysicalMaterial color="#0d1320" metalness={0.7} roughness={0.22} clearcoat={1} clearcoatRoughness={0.15} envMapIntensity={1.2} />
-      </RoundedBox>
-      <mesh position={[0, 0, 0.135]}>
-        <planeGeometry args={[3.2, 4.4]} />
-        <meshBasicMaterial map={tex} transparent toneMapped={false} />
-      </mesh>
-      {project.media?.hero && <Screenshot src={project.media.hero.src} />}
     </group>
   );
 }
@@ -499,7 +410,6 @@ export default function JourneyScene() {
   // Phones and tablets get a lighter scene; PerformanceMonitor lowers the pixel ratio further if frames drop.
   const small = typeof window !== "undefined" && Math.min(window.innerWidth, window.innerHeight) < 720;
   const [dpr, setDpr] = useState(small ? 1.25 : 1.5);
-  const projects = getProjects();
 
   return (
     <Canvas
@@ -525,9 +435,6 @@ export default function JourneyScene() {
         <Suspense fallback={null}>
           <Portrait />
           <Constellation />
-          {projects.map((p, i) => (
-            <Monolith key={p.slug} project={p} index={i} />
-          ))}
           <Portal />
         </Suspense>
       )}

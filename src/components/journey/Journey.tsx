@@ -1,6 +1,7 @@
 "use client";
 
 import dynamic from "next/dynamic";
+import Image from "next/image";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Fragment, useEffect, useState } from "react";
@@ -12,8 +13,15 @@ import { Modal } from "@/components/ui/Modal";
 import { Logo } from "@/components/ui/Logo";
 import { ViewToggle } from "@/components/ui/ViewToggle";
 import { CaseStudyModal } from "./CaseStudyModal";
+import { ProjectCard } from "./ProjectCard";
 import { journey } from "./progress";
-import { CHAPTERS, PROJECT_STOPS, RANGES } from "./keys";
+import { CHAPTERS, FADE, PAGE_VH, PROJECT_STOPS, RANGES, SCROLL_VH, STATIONS_VH, vh } from "./keys";
+
+/** Fastest the story may travel, in progress per second (≈170vh/s). */
+const MAX_SPEED = 0.1;
+/** Chapter rail and arrow keys fly faster; a wheel or touch takes the controls back. */
+const TRAVEL_SPEED = 0.6;
+const travel = { on: false, to: 0 };
 
 const JourneyScene = dynamic(() => import("./JourneyScene"), { ssr: false });
 
@@ -21,21 +29,23 @@ function Chapter({
   p,
   range: [a, b],
   className = "",
+  crisp = false,
   children,
 }: {
   p: MotionValue<number>;
   range: [number, number];
   className?: string;
+  crisp?: boolean;
   children: React.ReactNode;
 }) {
-  const f = 0.022;
+  const f = FADE;
   const opacity = useTransform(p, [a - f, a, b, b + f], [0, 1, 1, 0]);
   const y = useTransform(p, [a - f, a, b, b + f], [48, 0, 0, -48]);
   const blur = useTransform(p, [a - f, a, b, b + f], ["blur(8px)", "blur(0px)", "blur(0px)", "blur(8px)"]);
   const visibility = useTransform(opacity, (o) => (o < 0.01 ? "hidden" : "visible"));
   return (
     <motion.section
-      style={{ opacity, y, filter: blur, visibility }}
+      style={{ opacity, y, filter: crisp ? undefined : blur, visibility }}
       className={`pointer-events-none fixed inset-0 z-10 flex px-5 pt-24 sm:px-10 sm:pt-28 wide:px-12 wide:pb-10 wide:pt-14 lg:wide:pl-48 lg:wide:pr-28 ${className}`}
     >
       {children}
@@ -44,25 +54,19 @@ function Chapter({
 }
 
 /**
- * Blurs whatever 3D sits behind a project's text (the neighbouring project) so it never competes with reading.
- * Lives outside <Chapter>: a CSS filter on an ancestor would stop backdrop-filter from seeing the canvas.
+ * A project's own home screen, blurred and dimmed, filling the scene behind its card. The images are
+ * blurred ahead of time (public/images/backdrops), so scrolling never pays for a live CSS filter.
+ * The fade spans the whole 70vh of travel between two projects, so one melts into the next.
  */
-function ProjectBlur({ p, range: [a, b], right }: { p: MotionValue<number>; range: [number, number]; right: boolean }) {
-  const f = 0.022;
+function ProjectBackdrop({ p, range: [a, b], slug }: { p: MotionValue<number>; range: [number, number]; slug: string }) {
+  const f = vh(70);
   const opacity = useTransform(p, [a - f, a, b, b + f], [0, 1, 1, 0]);
   const visibility = useTransform(opacity, (o) => (o < 0.01 ? "hidden" : "visible"));
-  const mask = right ? "to_left" : "to_right";
   return (
-    <motion.div
-      aria-hidden="true"
-      style={{ opacity, visibility }}
-      className={`pointer-events-none fixed inset-0 z-[9] backdrop-blur-xl [-webkit-mask-image:linear-gradient(to_bottom,#000_42%,transparent_66%)] [mask-image:linear-gradient(to_bottom,#000_42%,transparent_66%)] ${
-        right
-          ? "wide:[-webkit-mask-image:linear-gradient(to_left,#000_40%,transparent_60%)] wide:[mask-image:linear-gradient(to_left,#000_40%,transparent_60%)]"
-          : "wide:[-webkit-mask-image:linear-gradient(to_right,#000_40%,transparent_60%)] wide:[mask-image:linear-gradient(to_right,#000_40%,transparent_60%)]"
-      }`}
-      data-side={mask}
-    />
+    <motion.div aria-hidden="true" style={{ opacity, visibility }} className="pointer-events-none fixed inset-0 z-[4]">
+      <Image src={`/images/backdrops/${slug}.webp`} alt="" fill unoptimized className="object-cover object-top" />
+      <div className="absolute inset-0 bg-[linear-gradient(180deg,rgba(5,6,10,0.75),rgba(5,6,10,0.4)_45%,rgba(5,6,10,0.9)_85%)] wide:bg-[linear-gradient(90deg,rgba(5,6,10,0.88),rgba(5,6,10,0.7)_36%,rgba(5,6,10,0.25)_60%,rgba(5,6,10,0.35)),linear-gradient(0deg,rgba(5,6,10,0.7),transparent_30%)]" />
+    </motion.div>
   );
 }
 
@@ -128,14 +132,25 @@ export function Journey({ contributions }: { contributions: Contributions | null
       last = now;
       const max = document.documentElement.scrollHeight - window.innerHeight;
       const target = max > 0 ? window.scrollY / max : 0;
-      cur += (target - cur) * (1 - Math.exp(-4.5 * dt));
+      // Capped speed: a hard flick glides through the stations instead of skipping them.
+      const step = (target - cur) * (1 - Math.exp(-6 * dt));
+      const cap = (travel.on ? TRAVEL_SPEED : MAX_SPEED) * dt;
+      if (travel.on && Math.abs(travel.to - cur) < 0.002) travel.on = false;
+      cur += Math.max(-cap, Math.min(cap, step));
       if (Math.abs(target - cur) < 1e-5) cur = target;
       journey.p = cur;
       p.set(cur);
       raf = requestAnimationFrame(loop);
     };
     raf = requestAnimationFrame(loop);
-    return () => cancelAnimationFrame(raf);
+    const stop = () => (travel.on = false);
+    window.addEventListener("wheel", stop, { passive: true });
+    window.addEventListener("touchstart", stop, { passive: true });
+    return () => {
+      cancelAnimationFrame(raf);
+      window.removeEventListener("wheel", stop);
+      window.removeEventListener("touchstart", stop);
+    };
   }, [p]);
 
   useMotionValueEvent(p, "change", (v) => {
@@ -145,6 +160,29 @@ export function Journey({ contributions }: { contributions: Contributions | null
     const next = Math.round(v * 100);
     setPct((prev) => (prev === next ? prev : next));
   });
+
+  // Soft magnets at each dwell, plus ←/→ to step station to station.
+  useEffect(() => {
+    document.documentElement.style.scrollSnapType = "y proximity";
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
+      if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+      if (document.querySelector("dialog[open]")) return;
+      const unit = window.innerHeight;
+      const at = window.scrollY / unit;
+      const next = e.key === "ArrowRight" ? STATIONS_VH.find((s) => s > at + 5) : [...STATIONS_VH].reverse().find((s) => s < at - 5);
+      if (next === undefined) return;
+      e.preventDefault();
+      travel.on = true;
+      travel.to = next / SCROLL_VH;
+      window.scrollTo({ top: next * unit, behavior: "smooth" });
+    };
+    window.addEventListener("keydown", onKey);
+    return () => {
+      document.documentElement.style.scrollSnapType = "";
+      window.removeEventListener("keydown", onKey);
+    };
+  }, []);
 
   const bar = useTransform(p, [0, 1], [0, 1]);
   const projects = getProjects();
@@ -193,6 +231,8 @@ export function Journey({ contributions }: { contributions: Contributions | null
             type="button"
             onClick={() => {
               const max = document.documentElement.scrollHeight - window.innerHeight;
+              travel.on = true;
+              travel.to = Math.min(c.at + 0.012, 1);
               window.scrollTo({ top: Math.min(c.at + 0.012, 1) * max, behavior: "smooth" });
             }}
             aria-label={`Go to chapter ${c.n}: ${c.title}`}
@@ -260,7 +300,7 @@ export function Journey({ contributions }: { contributions: Contributions | null
 
       {/* III — The toolkit */}
       <Chapter p={p} range={RANGES.toolkit} className={`${SCRIM} wide:items-center wide:from-bg wide:via-bg/70`}>
-        <div className="max-w-lg short:max-w-[42vw]">
+        <div data-toolkit-text className="max-w-lg short:max-w-[42vw]">
           <Eyebrow n="III" title="The toolkit" />
           <h2 className="mt-5 text-[clamp(2.6rem,12vw,4.4rem)] leading-[0.92] wide:mt-8 wide:text-[clamp(3rem,min(6vw,11vh),5.5rem)] short:mt-3 short:text-[clamp(2rem,14vh,3.4rem)]">
             The tools
@@ -289,28 +329,22 @@ export function Journey({ contributions }: { contributions: Contributions | null
       </Chapter>
 
       {/* IV — The work */}
-      {projects.map((pr, i) => {
-        const right = i % 2 === 1;
-        return (
-          <Fragment key={pr.slug}>
-          <ProjectBlur p={p} range={PROJECT_STOPS[i]} right={right} />
-          <Chapter
-            p={p}
-            range={PROJECT_STOPS[i]}
-            className={`${SCRIM} wide:items-center ${right ? "wide:justify-end wide:bg-gradient-to-l" : "wide:justify-start"}`}
-          >
-            <div className={`relative max-w-md short:max-w-[44vw] ${right ? "wide:text-right" : ""}`}>
-              <div className={`eyebrow flex flex-wrap items-center gap-x-4 gap-y-1 ${right ? "wide:justify-end" : ""}`}>
+      {projects.map((pr, i) => (
+        <Fragment key={pr.slug}>
+          <ProjectBackdrop p={p} range={PROJECT_STOPS[i]} slug={pr.slug} />
+          {/* Text above the card on portrait screens, beside it on landscape ones. */}
+          <Chapter p={p} range={PROJECT_STOPS[i]} crisp className="flex-col gap-3 pb-12 wide:flex-row wide:items-center wide:gap-8">
+            <div className="relative max-w-md shrink-0 wide:w-[40%] short:max-w-[44vw]">
+              <div className="eyebrow flex flex-wrap items-center gap-x-4 gap-y-1">
                 <span className="text-gold">Chapter IV</span>
                 <span className="h-px w-8 bg-line wide:w-10" />
                 The work · {pr.number}/0{projects.length}
               </div>
-              <h2 className="mt-4 text-[clamp(2.4rem,11vw,4rem)] leading-[0.9] wide:mt-7 wide:text-[clamp(3rem,min(6vw,11vh),5.6rem)] short:mt-3 short:text-[clamp(1.9rem,12vh,3rem)]">{pr.title}</h2>
-              <div className="eyebrow mt-3 text-gold/90 wide:mt-4">{pr.category}</div>
-              <p className="mt-3 line-clamp-3 text-[0.95rem] leading-relaxed text-muted wide:mt-6 wide:line-clamp-none wide:text-[1.02rem] short:mt-2 short:line-clamp-2 short:text-[0.85rem]">{pr.subtitle ?? pr.shortDescription}</p>
-              <ul className={`mt-5 hidden flex-wrap gap-2 tight:hidden short:hidden sm:flex wide:mt-6 ${right ? "wide:justify-end" : ""}`}>
+              <h2 className="mt-3 text-[clamp(2.4rem,11vw,4rem)] leading-[0.9] wide:mt-7 wide:text-[clamp(2.8rem,min(6vw,11vh),5.6rem)] short:mt-2 short:text-[clamp(1.9rem,12vh,3rem)]">{pr.title}</h2>
+              <p className="mt-3 line-clamp-2 text-[0.9rem] leading-relaxed text-fg/80 wide:mt-6 wide:line-clamp-none wide:text-[1.02rem] short:mt-2 short:line-clamp-2 short:text-[0.82rem]">{pr.subtitle ?? pr.shortDescription}</p>
+              <ul className="mt-6 hidden flex-wrap gap-2 short:hidden wide:flex">
                 {pr.technologies.slice(0, 5).map((t) => (
-                  <li key={t} className="rounded-full border border-line bg-white/[0.03] px-3 py-1 font-mono text-[0.6rem] uppercase tracking-[0.12em] text-muted">
+                  <li key={t} className="rounded-full border border-white/15 bg-bg/40 px-3 py-1 font-mono text-[0.6rem] uppercase tracking-[0.12em] text-fg/75">
                     {t}
                   </li>
                 ))}
@@ -319,15 +353,17 @@ export function Journey({ contributions }: { contributions: Contributions | null
                 type="button"
                 onClick={() => openPopup(pr.slug)}
                 aria-haspopup="dialog"
-                className="pointer-events-auto mt-4 inline-flex min-h-11 cursor-pointer items-center gap-3 text-[0.92rem] text-fg transition-colors hover:text-gold wide:mt-8 short:mt-1"
+                className="pointer-events-auto mt-1 inline-flex min-h-11 cursor-pointer items-center gap-3 text-[0.92rem] text-fg transition-colors hover:text-gold wide:mt-8 short:mt-1"
               >
                 Read the case study <span aria-hidden="true">→</span>
               </button>
             </div>
+            <div className="min-h-0 w-full min-w-0 flex-1 wide:h-full wide:pt-12 short:pt-14">
+              <ProjectCard project={pr} onOpen={() => openPopup(pr.slug)} />
+            </div>
           </Chapter>
-          </Fragment>
-        );
-      })}
+        </Fragment>
+      ))}
 
       {/* V — Your move */}
       <Chapter p={p} range={RANGES.contact} className="justify-center text-center wide:items-center">
@@ -359,7 +395,11 @@ export function Journey({ contributions }: { contributions: Contributions | null
       </Chapter>
 
       {/* Scroll distance for the journey */}
-      <div aria-hidden="true" style={{ height: "1200vh" }} />
+      <div aria-hidden="true" className="relative" style={{ height: `${PAGE_VH}vh` }}>
+        {STATIONS_VH.map((s) => (
+          <div key={s} className="absolute inset-x-0 h-px snap-start" style={{ top: `${s}vh` }} />
+        ))}
+      </div>
 
       {/* Accessible, text-only version of the story for screen readers */}
       <div className="sr-only">
