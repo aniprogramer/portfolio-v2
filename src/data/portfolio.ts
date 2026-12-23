@@ -100,7 +100,7 @@ export const portfolioData = {
   facts: [
     { label: "Experience", value: "Software Engineering Intern, Datavex AI (Mar to Nov 2026)" },
     { label: "Study", value: "B.E. Computer Science, Sahyadri College of Engineering and Management" },
-    { label: "CGPA", value: "9.28" },
+    { label: "CGPA", value: "9.18" },
     { label: "Hackathons", value: "Top 3 across 4 events, selected for SIH 2025" },
   ],
   skills: [
@@ -641,10 +641,10 @@ export const portfolioData = {
       range: "2023 – Present",
       type: "Education",
       description: [
-        "Pursuing a Bachelor's degree in Computer Science and Engineering with specialization in AI and ML.",
+        "Pursuing a Bachelor's degree in Computer Science and Engineering.",
         "Participated in the GDG on Campus Solution Challenge and selected for SIH 2025.",
         "Secured Top 3 positions across 4 hackathons.",
-        "CGPA 9.28.",
+        "CGPA 9.18.",
       ],
     },
     {
