@@ -64,6 +64,14 @@ html {
     text-rendering: optimizeLegibility;
   }
 
+  /* No 300ms tap delay or grey flash on touch screens. */
+  a,
+  button,
+  summary {
+    touch-action: manipulation;
+    -webkit-tap-highlight-color: transparent;
+  }
+
   ::selection {
     background: var(--color-gold);
     color: #0b0d0f;

@@ -33,7 +33,7 @@ function Notes({ items }: { items: Note[] }) {
   return (
     <dl className="grid gap-px overflow-hidden rounded-3xl border border-line bg-line sm:grid-cols-2">
       {items.map((n) => (
-        <div key={n.title} className="bg-bg/90 p-6 sm:p-7">
+        <div key={n.title} className="bg-bg/90 p-6 sm:p-7 sm:[&:last-child:nth-child(odd)]:col-span-2">
           <dt className="eyebrow mb-3 text-gold">{n.title}</dt>
           <dd className="leading-relaxed text-muted">{n.body}</dd>
         </div>
